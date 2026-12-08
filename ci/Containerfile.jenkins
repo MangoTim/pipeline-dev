@@ -1,0 +1,123 @@
+# The Jenkins agent for the INDEPENDENT DEV/UAT/PROD lab (192.168.147.110).
+#
+# It is the official jenkins/jenkins image plus the four things the pipeline
+# needs and the image does not ship:
+#
+#   podman            the CLIENT of the HOST's rootful podman. The pipeline
+#                     builds, pushes, scans and boots images, and it does it
+#                     on the HOST's podman, over the socket that is
+#                     bind-mounted into this container at
+#                     /var/run/docker.sock.
+#   python3+ansible   the deploy stages run ansible-playbook
+#   git               the checkout
+#   curl + jq         the registry's v2 API
+#
+# WHY THE AGENT DRIVES THE HOST'S PODMAN AND NOT ITS OWN
+#
+# A nested runtime cannot work in this agent, and the failures are
+# confusing rather than obvious:
+#
+#   * the agent's own rootfs is overlayfs, so a nested overlay graphdriver
+#     refuses to start:
+#       "'overlay' is not supported over overlayfs, a mount_program is
+#        required"
+#   * the agent has no writable cgroup tree, so the nested runtime cannot
+#     create its own:
+#       "crun: creating cgroup directory
+#        /sys/fs/cgroup/cpu,cpuacct/libpod_parent/...: read-only file
+#        system"
+#
+# Driving the host's podman is also the RIGHT semantics, not just a
+# workaround: the image is built, pushed, scanned and booted on the CI
+# host, and the scan containers reach that same image store through the
+# same socket. Everything the pipeline builds lives in ONE store, on ONE
+# host.
+#
+# One consequence for bind mounts, because the HOST resolves them: a path
+# that only exists inside the agent (e.g. ${WORKSPACE}) does not exist on
+# the host. The workspace lives in the jenkins_data volume, so the scans
+# mount the app directory by its path inside that volume.
+#
+# WHY THE AGENT RUNS AS ROOT
+#
+# The host's podman socket is `srw-rw---- root root`. A process that is
+# not root cannot open it, and the pipeline would fail with "permission
+# denied" on its very first podman command. The agent therefore runs as
+# root inside the container, and it drives the host's ROOTFUL podman over
+# the socket — the same rootful podman the registry container runs under.
+#
+# The base image is Debian 13 (trixie), which is what
+# jenkins/jenkins:2.568.3 is built on. It ships podman 5.4, python 3.13
+# and ansible-core 2.19 — the same versions the .104 controller runs, so
+# the two labs behave identically.
+#
+FROM docker.io/jenkins/jenkins:2.568.3
+
+USER root
+
+# Skip the setup wizard. The controller is provisioned by
+# init.groovy.d/hku-bootstrap.groovy instead, which creates the security
+# realm, the admin account and the authorisation strategy — so no human
+# has to click through the wizard, and the controller never comes up in a
+# state where an anonymous visitor could create an account.
+ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false"
+
+# The agent's PATH must find the podman CLIENT. The container's own podman
+# is the client; the podman SERVICE is the host's, reached over the socket.
+ENV CONTAINER_HOST=unix:///var/run/docker.sock
+
+RUN set -eux; \
+    mkdir -p /var/lib/apt/lists/partial /var/lib/apt/lists/auxfiles; \
+    apt-get update -qq; \
+    apt-get install -y --no-install-recommends \
+        podman \
+        git \
+        curl \
+        jq \
+        ca-certificates \
+        openssh-client \
+        python3 \
+        python3-pip \
+        ansible \
+        gzip \
+        rsync \
+        tzdata; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*; \
+    \
+    # The workspace belongs to root (the agent runs as root), and git
+    # refuses to work in a directory it does not own — which is the
+    # "detected dubious ownership" error. The whole volume belongs to this
+    # container, so the wildcard is safe here.
+    git config --system --add safe.directory '*'; \
+    \
+    podman --version; \
+    python3 --version; \
+    ansible-playbook --version | head -1
+
+# The plugins. jenkins-plugin-cli resolves each name to the newest version
+# that is compatible with this Jenkins core, so the file stays a list of
+# names and does not have to be updated when a plugin is released.
+#
+# The aqua-security-scanner plugin of the .103/.104/.105 lab is NOT here:
+# this lab's CI band is 100% open source (Trivy, Apache-2.0), so there is
+# no commercial console to authenticate against.
+COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
+RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
+
+# The bootstrap. It is in the REFERENCE directory on purpose: the image's
+# entrypoint copies the reference tree into JENKINS_HOME on first boot, and
+# the reference directory is NOT copied again afterwards. So the bootstrap
+# runs exactly once — on the fresh install — and never again on a
+# container recreate.
+#
+# To re-run it (for example after changing it), copy it into the running
+# container's own init.groovy.d and restart the controller:
+#
+#     podman cp init.groovy.d/hku-bootstrap.groovy \
+#         jenkins:/var/jenkins_home/init.groovy.d/
+#     systemctl restart jenkins.service
+COPY init.groovy.d/hku-bootstrap.groovy /usr/share/jenkins/ref/init.groovy.d/hku-bootstrap.groovy
+
+# The entrypoint and the arguments are the stock ones.
+USER root

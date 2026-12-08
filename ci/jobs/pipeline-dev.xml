@@ -1,0 +1,113 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!--
+  The DEV job of the INDEPENDENT lab (192.168.147.110).
+
+  It is the INNER LOOP: a push starts it, and it deploys DEV only. The UAT
+  deployment is a separate job, in a separate repository, that a human
+  starts when the code is ready to be tested.
+
+      SCM         Git | https://github.com/MangoTim/pipeline-dev.git
+      Branch      */main
+      Credentials NONE - the repository is public on GitHub
+      Script Path Jenkinsfile
+
+  This job owns the DEV site and nothing else. It has no UAT stage and no
+  PROD stage, and the promotion record that production is promoted from is
+  written by the pipeline-uat job and by no other job.
+
+  The BRANCH parameter names the branch to build. Empty means "the branch
+  this job's own SCM is configured with", which is the branch the trigger
+  watches. It is how a version branch is built - v1.2, say - without
+  touching the job's configuration.
+
+  Why the parameter is declared HERE and not in a `parameters` block of the
+  Jenkinsfile: a Declarative `parameters` block is re-applied on EVERY run,
+  so it would reset this job's default behind your back.
+
+  Why the trigger is declared HERE and not in a `triggers` block of the
+  Jenkinsfile: a Declarative `triggers` block is applied to whatever job
+  runs that file. The job configuration belongs with the job.
+
+  The trigger is pollSCM rather than a webhook: the controller's only
+  public URL is an ephemeral tunnel whose hostname changes on every
+  restart, so there is no stable address for a webhook to post to.
+  pollSCM polls the job's own SCM over HTTPS and starts a build when the
+  branch moves. It is a core Jenkins trigger, so there is no plugin to
+  keep installed.
+
+  KEEP THIS FILE PURE ASCII. POSTing a config.xml goes through a reader
+  that takes its encoding from the REQUEST, not from the declaration in
+  this file: the servlet default is ISO-8859-1, and a UTF-8 em dash in a
+  comment arrives as U+0080 and the parser rejects it.
+-->
+<flow-definition>
+  <actions>
+    <org.jenkinsci.plugins.pipeline.modeldefinition.actions.DeclarativeJobAction/>
+    <org.jenkinsci.plugins.pipeline.modeldefinition.actions.DeclarativeJobPropertyTrackerAction>
+      <jobProperties>
+        <string>org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty</string>
+        <string>jenkins.model.BuildDiscarderProperty</string>
+      </jobProperties>
+      <triggers>
+        <string>hudson.triggers.SCMTrigger</string>
+      </triggers>
+      <parameters/>
+      <options/>
+    </org.jenkinsci.plugins.pipeline.modeldefinition.actions.DeclarativeJobPropertyTrackerAction>
+  </actions>
+  <description>HKU ENGG Intranet, DEV job of the independent lab: code scan, build, push to the registry on .110:8082, image scan, deploy DEV (.110:8096 / engg_intranet_dev) - and nothing else. A push starts it. UAT is a separate job, in a separate repository, that a human starts.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <jenkins.model.BuildDiscarderProperty>
+      <strategy class="hudson.tasks.LogRotator">
+        <daysToKeep>-1</daysToKeep>
+        <numToKeep>10</numToKeep>
+        <artifactDaysToKeep>-1</artifactDaysToKeep>
+        <artifactNumToKeep>-1</artifactNumToKeep>
+        <removeLastBuild>false</removeLastBuild>
+      </strategy>
+    </jenkins.model.BuildDiscarderProperty>
+    <org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty>
+      <abortPrevious>false</abortPrevious>
+    </org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+        <hudson.model.StringParameterDefinition>
+          <name>BRANCH</name>
+          <description>The branch to build. Empty means the branch this job's own SCM is configured with (main). This is how a version branch - v1.2 - is built without touching the job's configuration.</description>
+          <defaultValue></defaultValue>
+        </hudson.model.StringParameterDefinition>
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+    <org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>
+      <triggers>
+        <hudson.triggers.SCMTrigger>
+          <spec>H/5 * * * *</spec>
+          <ignorePostCommitHooks>false</ignorePostCommitHooks>
+        </hudson.triggers.SCMTrigger>
+      </triggers>
+    </org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>
+  </properties>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition">
+    <scm class="hudson.plugins.git.GitSCM">
+      <configVersion>2</configVersion>
+      <userRemoteConfigs>
+        <hudson.plugins.git.UserRemoteConfig>
+          <url>https://github.com/MangoTim/pipeline-dev.git</url>
+        </hudson.plugins.git.UserRemoteConfig>
+      </userRemoteConfigs>
+      <branches>
+        <hudson.plugins.git.BranchSpec>
+          <name>*/main</name>
+        </hudson.plugins.git.BranchSpec>
+      </branches>
+      <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+      <submoduleCfg class="empty-list"/>
+      <extensions/>
+    </scm>
+    <scriptPath>Jenkinsfile</scriptPath>
+    <lightweight>true</lightweight>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

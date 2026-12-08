@@ -1,0 +1,42 @@
+# The application source is VENDORED here, not cloned at build time.
+#
+# In this design each repository carries its own copy of the application, so
+# that a repository builds independently and the branch is the version. The
+# copy is made by a human, and the fingerprint of it (scripts/app_hash.sh) is
+# what the UAT and PROD jobs compare against.
+#
+# So app/ is COMMITTED. What is not committed is what a build produces.
+app/node_modules/
+app/dist/
+app/server/node_modules/
+app/server/dist/
+*.log
+
+# The version of the application belongs to the application, and it lives at
+# app/VERSION. There is no second one at the root.
+VERSION
+
+# The site's own secrets. The TEMPLATE is committed; the file that carries
+# the real values stays on the host, where only the site's own user can read
+# it.
+sites/*/env.list
+sites/*/db.env
+sites/*/*.env
+!sites/*/*.env.template
+
+# Ansible's retry files and the local overrides.
+*.retry
+ansible/hosts
+ansible/.vault_pass
+
+# Keys. The public half (sites/*/pipeline_ssh.pub) is committed; a private
+# key never is.
+*.pem
+id_rsa*
+id_ed25519*
+
+# Local scratch.
+*.tar.gz
+*.tar.gz.sha256
+__pycache__/
+.DS_Store
