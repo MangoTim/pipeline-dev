@@ -13,8 +13,14 @@ app/server/dist/
 *.log
 
 # The version of the application belongs to the application, and it lives at
-# app/VERSION. There is no second one at the root.
-VERSION
+# app/VERSION. That file IS committed: the pipeline reads it to name the
+# image, so a checkout that does not carry it cannot build.
+#
+# The leading slash anchors this rule to the ROOT. Without it the pattern
+# matches at every depth and swallows app/VERSION as well - which is what
+# happened, and the build only survived because an old workspace still had
+# the file lying in it.
+/VERSION
 
 # The site's own secrets. The TEMPLATE is committed; the file that carries
 # the real values stays on the host, where only the site's own user can read

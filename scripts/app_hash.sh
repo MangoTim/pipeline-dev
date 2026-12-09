@@ -14,6 +14,17 @@
 # image, so a change in them is not a change in the artefact and must not
 # make two copies look different.
 #
+# The fingerprint describes the SOURCE, not the checkout, so it is the same
+# number on every machine:
+#
+#   * Line endings are normalised. A checkout on Windows carries CRLF where
+#     the controller carries LF, and the two are the same source. Without
+#     this, the same tree has two fingerprints and a human comparing two
+#     copies on a Windows machine sees a difference that is not there.
+#   * Each file's digest is written in ONE fixed format. sha256sum marks a
+#     binary-mode read with '*' on some platforms and with two spaces on
+#     others, and that marker would change the fingerprint.
+#
 # The output is one line: the hash.
 #
 #     sh scripts/app_hash.sh
@@ -43,5 +54,12 @@ cd "$(dirname "$0")/.."
     done
 } | LC_ALL=C sort -u | while IFS= read -r f; do
     [ -f "$f" ] || continue
-    sha256sum "$f"
+    if LC_ALL=C grep -qI . "$f" 2>/dev/null; then
+        # A text file: drop the CR of a CRLF line ending.
+        digest=$(sed 's/\r$//' "$f" | sha256sum | cut -d' ' -f1)
+    else
+        # A binary file, or an empty one: hash the bytes as they are.
+        digest=$(sha256sum "$f" | cut -d' ' -f1)
+    fi
+    printf '%s  %s\n' "$digest" "$f"
 done | sha256sum | cut -d' ' -f1
