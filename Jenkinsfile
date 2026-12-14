@@ -503,14 +503,21 @@ pipeline {
         // stage clones it, and the deploy stages read the Ansible roles out
         // of it.
         //
-        // This is GITHUB, not the self-hosted GitLab: the GitLab server at
-        // 192.168.147.52 is not reachable from these hosts. The repository
-        // is public, so no credential is needed.
+        // Its address is NOT written here. The JOB DEFINITION carries it -
+        // ci/apply-job.sh rewrites it when the job is applied - and the
+        // Checkout stage reads SCM_REPO_URL out of the job's own
+        // environment. So there is ONE place where the address is written,
+        // and the job that polls and the build that clones cannot disagree
+        // about it.
+        //
+        // In the lab that address is GitHub, where the repository is public
+        // and no credential is needed. On site it is the Gitea server, where
+        // the repository is private and the credential is
+        // SCM_CREDENTIALS_ID.
         //
         // The application lives in app/ of THIS repository, so there is no
         // second clone at build time: the artefact is exactly the commit
         // that was checked out.
-        PIPELINE_REPO_URL = 'https://github.com/MangoTim/pipeline-dev.git'
 
         // The branch this job's own SCM is configured with, and therefore
         // the branch the pollSCM trigger watches. The BRANCH parameter
@@ -568,9 +575,10 @@ pipeline {
             // application in app/, the Ansible roles in ansible/, the CI band
             // helpers in scripts/.
             //
-            // NO credential: the repository is PUBLIC on GitHub. The GitLab
-            // SSH key is not used by this lab - the GitLab server is not
-            // reachable from these hosts.
+            // The credential is the one the job definition names, and in
+            // the lab there is none: the repository is PUBLIC on GitHub.
+            // On site it is the Gitea server and the credential is the
+            // hku-ci service account.
             //
             // The branch is the BRANCH parameter when one is given, and the
             // job's own SCM branch otherwise. It is the version: the same
@@ -583,10 +591,29 @@ pipeline {
                         branch = env.BASE_BRANCH
                     }
                     env.TARGET_BRANCH = branch
+
+                    // The address of THIS repository. It comes from the job
+                    // definition, so the job that polls and the build that
+                    // clones always agree. The two fallbacks are for a job
+                    // that was applied by an older installer, which did not
+                    // write them.
+                    env.PIPELINE_REPO_URL = env.SCM_REPO_URL ?: env.GIT_URL ?: 'https://github.com/MangoTim/pipeline-dev.git'
+
                     echo "Branch : ${branch}"
+                    echo "SCM    : ${env.PIPELINE_REPO_URL}"
+                    echo "Cred   : ${env.SCM_CREDENTIALS_ID ?: '(none)'}"
                 }
-                git branch: "${env.TARGET_BRANCH}",
-                    url: "${PIPELINE_REPO_URL}"
+                script {
+                    // The credential is added only when there is one. The
+                    // plain `git branch:..., url:...` form cannot express
+                    // that, because the argument has to be there or not
+                    // there at all.
+                    def checkoutArgs = [branch: env.TARGET_BRANCH, url: env.PIPELINE_REPO_URL]
+                    if (env.SCM_CREDENTIALS_ID) {
+                        checkoutArgs.credentialsId = env.SCM_CREDENTIALS_ID
+                    }
+                    git checkoutArgs
+                }
                 script {
                     // What was actually checked out. These three values are
                     // what the promotion record names, and what tells a

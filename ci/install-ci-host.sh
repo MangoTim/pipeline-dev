@@ -64,6 +64,38 @@ SMTP_PORT="${SMTP_PORT:-25}"
 # address. It is also the "System Admin E-mail address" in the controller.
 JENKINS_ADMIN_MAIL="${JENKINS_ADMIN_MAIL:-tim.wong@systex.com.hk}"
 
+# ---------------------------------------------------------------------------
+# THE SOURCE CONTROL OF THE JOB
+#
+# In the lab the job polls GitHub and the repository is public, so the URL
+# stays the one in the job definition and no credential is needed.
+#
+# On site the source is the Gitea server install-gitea.sh put on this host,
+# and the repositories THERE are private, so the job needs both a different
+# URL and a credential. Both come from /etc/hku-ci/scm.conf, which
+# install-gitea.sh writes, and both can be named from the command line for
+# another site:
+#
+#     SCM_URL=http://git.example.hku:8083/devt/webapp-dev.git \
+#     SCM_CREDENTIALS_ID=my-cred bash install-ci-host.sh
+#
+# With neither of them set, the job keeps the repository it has always
+# polled and the change is invisible.
+# ---------------------------------------------------------------------------
+SCM_CONF="${ENV_DIR}/scm.conf"
+SCM_TOKEN_FILE="${SCM_TOKEN_FILE:-${ENV_DIR}/gitea-token.txt}"
+SCM_URL="${SCM_URL:-}"
+SCM_CREDENTIALS_ID="${SCM_CREDENTIALS_ID:-}"
+
+# The account the controller clones with. It is the service account the
+# Gitea server created, and the token in SCM_TOKEN_FILE is its password.
+SCM_CREDENTIAL_USER="${SCM_CREDENTIAL_USER:-hku-ci}"
+
+# A private folder for the files this script writes on the way through.
+SCM_TMP_DIR="$(mktemp -d /tmp/hku-scm-XXXXXX)"
+chmod 0700 "${SCM_TMP_DIR}"
+trap 'rm -rf "${SCM_TMP_DIR}"' EXIT
+
 log() { echo "[ci-host] $*"; }
 die() { echo "[ci-host] ERROR: $*" >&2; exit 1; }
 
@@ -89,6 +121,25 @@ done
 log "host        : $(hostname) (${CI_HOST})"
 log "podman      : $(podman version --format '{{.Client.Version}}')"
 log "firewalld   : $(systemctl is-active firewalld)"
+
+# ---------------------------------------------------------------------------
+# 0a. The source control
+#
+# scm.conf is written by install-gitea.sh and it says which repository this
+# tier reads and with which credential. It is OPTIONAL: without it the job
+# keeps the GitHub repository it has always polled, and nothing else in this
+# script changes.
+# ---------------------------------------------------------------------------
+if [ -f "${SCM_CONF}" ]; then
+    # shellcheck disable=SC1090
+    . "${SCM_CONF}"
+    SCM_URL="${SCM_URL:-${GITEA_SCM_DEV:-}}"
+    SCM_CREDENTIALS_ID="${SCM_CREDENTIALS_ID:-${GITEA_CREDENTIALS_ID:-}}"
+    SCM_CREDENTIAL_USER="${GITEA_CI_USER:-${SCM_CREDENTIAL_USER}}"
+    log "source control: ${SCM_URL}  (credential ${SCM_CREDENTIALS_ID:-none})"
+else
+    log "no ${SCM_CONF} — the job keeps the repository in its definition"
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Short image names
@@ -466,7 +517,7 @@ TOKEN_FILE="${ENV_DIR}/admin-token.txt"
 # CREATING, so there is nothing to authenticate with yet.
 # ---------------------------------------------------------------------------
 COOKIE_JAR="$(mktemp /tmp/hku-ci-cookies.XXXXXX)"
-trap 'rm -f "${COOKIE_JAR}"' EXIT
+trap 'rm -f "${COOKIE_JAR}"; rm -rf "${SCM_TMP_DIR}"' EXIT
 
 if [ ! -f "${TOKEN_FILE}" ]; then
     ADMIN_USER="$(sed -n 's/^JENKINS_ADMIN_USER=//p' "${ENV_FILE}")"
@@ -530,10 +581,97 @@ fi
 # The job is applied from jobs/pipeline-dev.xml, so the controller comes up
 # with it already there. An existing job is UPDATED rather than refused.
 #
+# The XML that is POSTed is a COPY, rewritten by rewrite_job_xml below, so
+# that the job polls the Gitea repository on site and keeps the GitHub one
+# in the lab.
+#
 # The API token authenticates, but it does NOT exempt the request from CSRF
 # protection — so a crumb is needed here too, and therefore the same session,
 # and therefore the same cookie jar.
 # ---------------------------------------------------------------------------
+JOB_XML="${HERE}/jobs/pipeline-dev.xml"
+JOB_XML_READY="${SCM_TMP_DIR}/pipeline-dev.xml"
+
+# ---------------------------------------------------------------------------
+# The rewrite of the job definition
+#
+# The file in the repository names the repository the LAB polls. On site it
+# has to name the Gitea repository, and it has to carry the credential,
+# because the Gitea repositories are private and the GitHub ones are
+# public. So the XML is rewritten into a COPY and the COPY is what the
+# controller gets. The file in the repository is never touched.
+#
+# Three things are set in the copy:
+#
+#   * the <url> of the job's SCM, when SCM_URL says what it should be
+#   * the <credentialsId> of that SCM, when there is a credential
+#   * SCM_REPO_URL and SCM_CREDENTIALS_ID as the job's OWN environment, so
+#     that the Jenkinsfile reads the same answer the job polls. The URL is
+#     then written in ONE place — the job definition — and the build
+#     follows it.
+#
+# The file has to stay PURE ASCII. POSTing a config.xml goes through a
+# reader that takes its encoding from the REQUEST, not from the
+# declaration in the file: the servlet spec's default is ISO-8859-1, and a
+# UTF-8 em dash in a comment then arrives as U+0080 and the parser rejects
+# it.
+# ---------------------------------------------------------------------------
+rewrite_job_xml() {
+    python3 - "$1" "$2" "${3:-}" "${4:-}" <<'PYEOF'
+import re
+import sys
+
+src, dst, url, creds = sys.argv[1:5]
+
+def xesc(value):
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+text = open(src, encoding="utf-8").read()
+
+block = re.search(
+    r"(<hudson\.plugins\.git\.UserRemoteConfig>)(.*?)(</hudson\.plugins\.git\.UserRemoteConfig>)",
+    text, re.S)
+if block is None:
+    sys.exit("no UserRemoteConfig in the job definition")
+
+body = block.group(2)
+found = re.search(r"<url>([^<]*)</url>", body)
+if found is None:
+    sys.exit("no <url> in the job definition")
+
+# With no URL from the caller, the job keeps the one it has.
+if not url:
+    url = found.group(1)
+
+body = re.sub(r"<url>.*?</url>", "<url>%s</url>" % xesc(url), body, count=1, flags=re.S)
+body = re.sub(r"\s*<credentialsId>.*?</credentialsId>", "", body, flags=re.S)
+if creds:
+    body = re.sub(r"(</url>)",
+                  lambda m: m.group(1) + "\n          <credentialsId>%s</credentialsId>" % xesc(creds),
+                  body, count=1)
+
+text = text[:block.start()] + block.group(1) + body + block.group(3) + text[block.end():]
+
+# The environment the Jenkinsfile reads.
+text = re.sub(
+    r"\s*<hudson\.model\.EnvironmentVariablesProperty>.*?</hudson\.model\.EnvironmentVariablesProperty>",
+    "", text, flags=re.S)
+env = ("\n    <hudson.model.EnvironmentVariablesProperty>\n      <envVars>\n"
+       "        <SCM_REPO_URL>%s</SCM_REPO_URL>\n" % xesc(url))
+if creds:
+    env += "        <SCM_CREDENTIALS_ID>%s</SCM_CREDENTIALS_ID>\n" % xesc(creds)
+env += "      </envVars>\n    </hudson.model.EnvironmentVariablesProperty>"
+text, n = re.subn(r"([ \t]*)</properties>",
+                  lambda m: env + "\n" + m.group(1) + "</properties>", text, count=1)
+if n != 1:
+    sys.exit("no </properties> in the job definition")
+
+open(dst, "w", encoding="ascii", newline="\n").write(text)
+PYEOF
+}
+
+rewrite_job_xml "${JOB_XML}" "${JOB_XML_READY}" "${SCM_URL}" "${SCM_CREDENTIALS_ID}"
+log "the job definition: $(grep -o '<url>[^<]*</url>' "${JOB_XML_READY}" | head -1)"
 JOB_CRUMB="$(curl -fsS -c "${COOKIE_JAR}" -b "${COOKIE_JAR}" \
     -u "admin:${TOKEN}" \
     "${JENKINS_URL}/crumbIssuer/api/json" \
@@ -569,7 +707,7 @@ apply_job() {
     fi
 }
 
-apply_job pipeline-dev "${HERE}/jobs/pipeline-dev.xml"
+apply_job pipeline-dev "${JOB_XML_READY}"
 
 # ---------------------------------------------------------------------------
 # 12. The controller's own settings
@@ -608,7 +746,7 @@ CONFIG_CRUMB="$(curl -fsS -c "${COOKIE_JAR}" -b "${COOKIE_JAR}" \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["crumbRequestField"]+":"+d["crumb"])')"
 
 CONTROLLER_SETTINGS="$(mktemp /tmp/hku-controller-settings.XXXXXX.groovy)"
-trap 'rm -f "${COOKIE_JAR}" "${CONTROLLER_SETTINGS}"' EXIT
+trap 'rm -f "${COOKIE_JAR}" "${CONTROLLER_SETTINGS}"; rm -rf "${SCM_TMP_DIR}"' EXIT
 
 cat > "${CONTROLLER_SETTINGS}" <<'GROOVY'
 import jenkins.model.Jenkins
@@ -668,7 +806,72 @@ curl -fsS -c "${COOKIE_JAR}" -b "${COOKIE_JAR}" \
 log "the controller's location URL and mail relay are set"
 
 # ---------------------------------------------------------------------------
-# 13. What is left
+# 13. The SCM credential
+#
+# The Gitea repositories are private, so the controller cannot clone them
+# anonymously. It needs a credential, and it is the SAME credential for all
+# three jobs: the hku-ci service account, with the token that
+# install-gitea.sh wrote as its password.
+#
+# It is a GLOBAL credential because the three jobs read from the same server
+# with the same account, and it is created through the script console, out
+# of the token file, so that the token never appears in a job definition or
+# in a build log.
+#
+# There is no credential in the lab: there is no Gitea server, and the
+# GitHub repositories are public.
+# ---------------------------------------------------------------------------
+if [ -n "${SCM_CREDENTIALS_ID}" ]; then
+    [ -f "${SCM_TOKEN_FILE}" ] || die "${SCM_TOKEN_FILE} is missing — run install-gitea.sh first"
+
+    TOKEN_ARG="${SCM_TMP_DIR}/token"
+    printf '%s' "$(cat "${SCM_TOKEN_FILE}")" > "${TOKEN_ARG}"
+    chmod 0600 "${TOKEN_ARG}"
+
+    cat > "${SCM_TMP_DIR}/credential.groovy" <<'GROOVY'
+import com.cloudbees.plugins.credentials.CredentialsScope
+import com.cloudbees.plugins.credentials.SystemCredentialsProvider
+import com.cloudbees.plugins.credentials.domains.Domain
+import org.jenkinsci.plugins.plaincredentials.impl.UsernamePasswordCredentialsImpl
+
+def credId   = args[0]
+def username = args[1]
+def secret   = args[2]
+
+def store  = SystemCredentialsProvider.getInstance().getStore()
+def global = Domain.global()
+
+// An existing credential of the same id is removed first. The token is
+// regenerated when the Gitea server is reinstalled, and a credential that
+// cannot be replaced is a credential that cannot be updated.
+store.getCredentials(global).findAll { it.id == credId }.each {
+    store.removeCredentials(global, it)
+}
+
+store.addCredentials(global, new UsernamePasswordCredentialsImpl(
+    CredentialsScope.GLOBAL, credId, "the Gitea service account", username, secret))
+
+println("[hku-ci] credential ${credId}: ${store.getCredentials(global).findAll { it.id == credId }.size()} entry for ${username}")
+GROOVY
+
+    curl -fsS -c "${COOKIE_JAR}" -b "${COOKIE_JAR}" \
+        -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
+        -H "${CONFIG_CRUMB}" \
+        -X POST "${JENKINS_URL}/scriptText" \
+        --data-urlencode "script@${SCM_TMP_DIR}/credential.groovy" \
+        --data-urlencode "args=${SCM_CREDENTIALS_ID}" \
+        --data-urlencode "args=${SCM_CREDENTIAL_USER}" \
+        --data-urlencode "args@${TOKEN_ARG}" \
+        | sed 's/^/  /'
+
+    rm -f "${TOKEN_ARG}"
+    log "the credential ${SCM_CREDENTIALS_ID} is on the controller"
+else
+    log "no SCM credential — the job clones anonymously"
+fi
+
+# ---------------------------------------------------------------------------
+# 14. What is left
 # ---------------------------------------------------------------------------
 cat <<EOF
 
@@ -681,6 +884,9 @@ The CI host ${CI_HOST} is ready.
 
   location     ${JENKINS_PUBLIC_URL} — without it a pollSCM build has no BUILD_URL
   mail         ${SMTP_SERVER}:${SMTP_PORT}, from ${JENKINS_ADMIN_MAIL}
+
+  source       ${SCM_URL:-the repository in the job definition}
+  credential   ${SCM_CREDENTIALS_ID:-none — the job clones anonymously}
 
   job pipeline-dev   a push to \`main\` starts it (pollSCM, every 5 min) — DEV only
 
