@@ -71,6 +71,21 @@ fi
 
 loginctl enable-linger "${SITE_USER}"
 
+# The subordinate id ranges. Rootless podman maps the container's uid 1000
+# into a range owned by this user, and without a range it refuses to start
+# with "cannot set up uid mapping".
+#
+# RHEL's useradd allocates the range automatically. Ubuntu's does NOT — it
+# creates a same-named group and nothing else — so on Ubuntu this block is
+# what makes rootless podman possible at all.
+if [ ! -f /etc/subuid ] || ! grep -q "^${SITE_USER}:" /etc/subuid; then
+    log "adding the subordinate id range for ${SITE_USER}"
+    usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "${SITE_USER}"
+fi
+if ! grep -q "^${SITE_USER}:" /etc/subuid || ! grep -q "^${SITE_USER}:" /etc/subgid; then
+    die "the subordinate id range for ${SITE_USER} is still missing in /etc/subuid or /etc/subgid"
+fi
+
 # ---------------------------------------------------------------------------
 # 2. The directories
 # ---------------------------------------------------------------------------
@@ -119,15 +134,28 @@ fi
 # ---------------------------------------------------------------------------
 # 4. The firewall
 # ---------------------------------------------------------------------------
-if systemctl is-active --quiet firewalld; then
-    firewall-cmd --permanent --add-port="${SITE_PORT}/tcp" >/dev/null
-    firewall-cmd --reload >/dev/null
-    log "opened ${SITE_PORT}/tcp in firewalld"
-    # 5432/tcp is NOT opened: the database binds the loopback address
-    # only (listen_addresses=127.0.0.1), so nothing on the LAN can
-    # reach it even with a password.
-else
-    log "firewalld is not running — no port was opened"
+if ! systemctl is-active --quiet firewalld; then
+    # A HARD error, not a log line. When firewalld is missing, the port is
+    # never opened — and on Ubuntu that is the normal state, because
+    # Ubuntu ships ufw and not firewalld. The site then comes up LISTENING
+    # on the host but cannot be reached from the LAN, which presents as a
+    # failed build post-check ("curl: (7) Could not connect") and is
+    # indistinguishable from a broken image.
+    die "firewalld is not running — the port ${SITE_PORT}/tcp was NOT opened. On Ubuntu: 'apt-get install -y firewalld && systemctl enable --now firewalld' (and 'systemctl disable --now ufw')."
+fi
+firewall-cmd --permanent --add-port="${SITE_PORT}/tcp" >/dev/null
+firewall-cmd --reload >/dev/null
+log "opened ${SITE_PORT}/tcp in firewalld"
+# 5432/tcp is NOT opened: the database binds the loopback address
+# only (listen_addresses=127.0.0.1), so nothing on the LAN can
+# reach it even with a password.
+
+# ufw and firewalld cannot coexist: ufw's default deny-incoming policy
+# actively REJECTS the port firewalld just opened, and the site is
+# unreachable again. Refuse to continue rather than leave a site that
+# listens but answers nothing.
+if systemctl is-active --quiet ufw; then
+    die "ufw is active — it refuses the port firewalld opened. Run 'systemctl disable --now ufw' first."
 fi
 
 # ---------------------------------------------------------------------------

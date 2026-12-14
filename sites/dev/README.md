@@ -6,7 +6,7 @@ deploy the application into it.
 
     HOST      192.168.147.110
     USER      dev
-    PORT      8096
+    PORT      8095
     DATABASE  engg_intranet_dev   (role engg_dev) on 127.0.0.1 — this host's own PostgreSQL
     ENV FILE  /home/dev/hku-intranet/env.list   (mode 0600)
 

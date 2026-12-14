@@ -55,7 +55,7 @@
       <options/>
     </org.jenkinsci.plugins.pipeline.modeldefinition.actions.DeclarativeJobPropertyTrackerAction>
   </actions>
-  <description>HKU ENGG Intranet, DEV job of the independent lab: code scan, build, push to the registry on .110:8082, image scan, deploy DEV (.110:8096 / engg_intranet_dev) - and nothing else. A push starts it. UAT is a separate job, in a separate repository, that a human starts.</description>
+  <description>HKU ENGG Intranet, DEV job of the independent lab: code scan, build, push to the registry on .110:8082, image scan, deploy DEV (.110:8095 / engg_intranet_dev) - and nothing else. A push starts it. UAT is a separate job, in a separate repository, that a human starts.</description>
   <keepDependencies>false</keepDependencies>
   <properties>
     <jenkins.model.BuildDiscarderProperty>

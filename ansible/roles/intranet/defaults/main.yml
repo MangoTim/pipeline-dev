@@ -21,7 +21,7 @@ intranet_role: "PROD"
 
 # The port the application is served on. It is read from the environment file;
 # this value is used for the readiness check and the report.
-intranet_port: 8093
+intranet_port: 8095
 
 # The database the application talks to. Also from the environment file. The
 # readiness endpoint reports the database name it is actually connected to, so

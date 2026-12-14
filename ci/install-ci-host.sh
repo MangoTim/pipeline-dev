@@ -110,14 +110,31 @@ log "firewalld   : $(systemctl is-active firewalld)"
 # contains docker.io.
 # ---------------------------------------------------------------------------
 REGISTRIES_CONF="/etc/containers/registries.conf"
-if [ -f "${REGISTRIES_CONF}" ]; then
-    if grep -qE '^short-name-mode' "${REGISTRIES_CONF}"; then
-        sed -i 's/^short-name-mode *=.*/short-name-mode = "permissive"/' "${REGISTRIES_CONF}"
-    else
-        printf '\nshort-name-mode = "permissive"\n' >> "${REGISTRIES_CONF}"
-    fi
-    log "short-name-mode: $(grep -E '^short-name-mode' "${REGISTRIES_CONF}")"
+if [ ! -f "${REGISTRIES_CONF}" ]; then
+    die "${REGISTRIES_CONF} is missing — install podman first (the package ships it)"
 fi
+
+# The file is TOML, so a DUPLICATE key is a parse error and podman then
+# refuses to start at all. Every active occurrence of the two keys is
+# therefore removed first, and the two keys are then written back at the
+# TOP of the file — before any [table] header, so they stay top-level keys
+# and do not land inside a table.
+#
+# The SEARCH LIST is the half that used to be missing. Ubuntu 26.04 ships
+# no unqualified-search-registries at all, so `oven/bun:1.4` has nothing
+# to resolve against and the first pull — and the first build — dies with
+#
+#     Error: short-name "oven/bun:1.4" did not resolve to an alias
+#
+sed -i -E '/^[[:space:]]*(short-name-mode|unqualified-search-registries)[[:space:]]*=/d' "${REGISTRIES_CONF}"
+{
+    printf 'unqualified-search-registries = ["docker.io"]\n'
+    printf 'short-name-mode = "permissive"\n'
+    cat "${REGISTRIES_CONF}"
+} > "${REGISTRIES_CONF}.new" && mv "${REGISTRIES_CONF}.new" "${REGISTRIES_CONF}"
+
+log "short-name-mode: $(grep -E '^[[:space:]]*short-name-mode[[:space:]]*=' "${REGISTRIES_CONF}")"
+log "unqualified-search-registries: $(grep -E '^[[:space:]]*unqualified-search-registries[[:space:]]*=' "${REGISTRIES_CONF}")"
 
 # ---------------------------------------------------------------------------
 # 2. The podman socket

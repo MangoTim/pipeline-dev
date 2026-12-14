@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # HKU ENGG Intranet demo — single combined port (api + React bundle).
 # Build with oven/bun:1.3 (matches local dev), runtime on oven/bun:1.3-alpine.
-# Listens on $PORT (default 8093), serves /api/* + /health + static dist/.
+# Listens on $PORT (default 8095), serves /api/* + /health + static dist/.
 #
 # ---------------------------------------------------------------------------
 # Environment variables
@@ -23,7 +23,7 @@
 #
 # OPTIONAL — defaults shown:
 #   HOST=0.0.0.0            Listen address.
-#   PORT=8093               Listen port (the combined api + SPA port).
+#   PORT=8095               Listen port (the combined api + SPA port).
 #   DB_PORT=5432            PostgreSQL port.
 #   DB_NAME=engg_intranet   Database name.
 #   DB_PASSWORD             Set it unless pg_hba trusts the connection.
@@ -75,7 +75,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
-    PORT=8093 \
+    PORT=8095 \
     DB_PORT=5432 \
     DB_NAME=engg_intranet \
     APP_TIMEZONE=Asia/Hong_Kong \
@@ -109,7 +109,7 @@ RUN mkdir -p /app/backups
 RUN chown -R bun:bun /app
 VOLUME ["/app/backups"]
 
-EXPOSE 8093
+EXPOSE 8095
 
 # Liveness only. /health answers as long as the process is up, even when the
 # database is unreachable — the app then runs in degraded mode and reconnects
@@ -117,7 +117,7 @@ EXPOSE 8093
 # container restart loop, which is the wrong remedy. Use /health/ready from
 # the orchestrator's readiness probe instead.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD bun -e 'fetch("http://127.0.0.1:"+(process.env.PORT||8093)+"/health").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
+  CMD bun -e 'fetch("http://127.0.0.1:"+(process.env.PORT||8095)+"/health").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
 
 USER bun
 

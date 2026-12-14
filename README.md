@@ -12,7 +12,7 @@ promotion record, and it can never change what production is promoted from.
             ▼
   ┌───────────────────────┐
   │      pipeline-dev     │   scan → build → push → scan → deploy DEV
-  │   (192.168.147.110)   │   .110:8096  /  engg_intranet_dev
+  │   (192.168.147.110)   │   .110:8095  /  engg_intranet_dev
   └───────────┬───────────┘
               │  appends one line to dev-source.env:
               │  branch, source fingerprint, build number
@@ -133,7 +133,7 @@ curl -u admin:<token> -X POST \
 |---|---|
 | Jenkins | `http://192.168.147.110:8081` |
 | image registry | `http://192.168.147.110:8082` |
-| DEV site | `http://192.168.147.110:8096` |
+| DEV site | `http://192.168.147.110:8095` |
 | DEV database | on the DEV host itself, `engg_intranet_dev` |
 | the promotion records | `/var/jenkins_home/promotions/intranet/` |
 

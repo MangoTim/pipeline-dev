@@ -29,9 +29,9 @@
 // The three jobs, three repositories, one version
 //
 //   REPOSITORY        JOB              STARTS ON              DEPLOYS
-//   pipeline-dev      pipeline-dev     a push (pollSCM)       DEV (.110:8096)
-//   pipeline-uat      pipeline-uat     a human                UAT (.111:8097)
-//   pipeline-prod     pipeline-prod    a human, after a test   PROD (.112:8093)
+//   pipeline-dev      pipeline-dev     a push (pollSCM)       DEV (.110:8095)
+//   pipeline-uat      pipeline-uat     a human                UAT (.111:8095)
+//   pipeline-prod     pipeline-prod    a human, after a test   PROD (.112:8095)
 //
 //   Each repository holds ONE environment's part and builds it on its own.
 //   The DEV job builds the DEV image and puts it on the DEV site; the UAT job
@@ -117,11 +117,11 @@
 //        SSO_COOKIE_SECRET is NOT optional: the server refuses to start in
 //        production mode without it.
 //
-//        On the host: python3.9 (the inventory pins it - RHEL 8 ships 3.6,
-//        which ansible-core >= 2.15 rejects), the pipeline's SSH key in the
+//        On the host: python3 (the inventory pins /usr/bin/python3 - Ubuntu
+//        26.04 has no python3.9 package), the pipeline's SSH key in the
 //        site's ~/.ssh/authorized_keys, `loginctl enable-linger <user>` so
 //        the systemd user manager survives a reboot, and the port open:
-//            firewall-cmd --permanent --add-port=8096/tcp
+//            firewall-cmd --permanent --add-port=8095/tcp
 //            firewall-cmd --reload && podman network reload
 //
 //        The DEV site's own PostgreSQL container:
@@ -476,9 +476,9 @@ pipeline {
         // These are THIS JOB's ports. The UAT job has its own pair, because
         // the two jobs can run the CI band at the same time and a port can
         // only be taken once.
-        //     pipeline-dev   8095 / 55433
+        //     pipeline-dev   8096 / 55433
         //     pipeline-uat   8094 / 55432
-        VERIFY_PORT   = '8095'
+        VERIFY_PORT   = '8096'
         VERIFY_DB_PORT = '55433'
 
         // The DEV site - ONE HOST, one container, one database:
@@ -496,7 +496,7 @@ pipeline {
         // DATABASE and its OWN database role, so a UAT session never touches
         // production data even though all three databases are PostgreSQL.
         DEV_HOST      = '192.168.147.110'
-        DEV_PORT      = '8096'
+        DEV_PORT      = '8095'
         DEV_DB        = 'engg_intranet_dev'
 
         // THIS repository - the one this Jenkinsfile lives in. The Checkout

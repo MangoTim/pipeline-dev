@@ -5,7 +5,7 @@ The pipeline builds the image, pushes it to the registry, scans it, and then
 
 ```
 build → push → scan ──▶ deploy DEV ──▶ deploy UAT ──▶ record ──▶ [ approval ] ──▶ deploy PROD
-                          .110:8096      .111:8097                   .112:8093
+                          .110:8095      .111:8095                   .112:8095
                           db engg_intranet_dev  db engg_intranet_uat  db engg_intranet
 ```
 
@@ -31,7 +31,7 @@ Three hosts, **three databases**.
 |---|---|---|
 | `192.168.147.110` | **DEV + CI** — Jenkins (`:8081`), the image registry (`:8082`), Trivy, **and** the DEV container with its own DEV database. A build can only ever reach the DEV database | `dev` |
 | `192.168.147.111` | **UAT** — the UAT container and the UAT database. The image is pulled from the registry on `.110` over the network | `uat` |
-| `192.168.147.112` | **PROD** — the PROD container and the PROD database. No CI on the box | `rhai` |
+| `192.168.147.112` | **PROD** — the PROD container and the PROD database. No CI on the box | `prod` |
 
 CI sits with DEV rather than with UAT or PROD on purpose. The pipeline builds
 and pushes images, which is untrusted work — it runs the app's install scripts
@@ -98,7 +98,7 @@ sudo bash install.sh
 
 It does the whole list in one go:
 
-1. **The site's own deploy user** — `dev` / `uat` / `rhai`, a plain user, not
+1. **The site's own deploy user** — `dev` / `uat` / `prod`, a plain user, not
    in `wheel`, plus `loginctl enable-linger` so the systemd *user* manager
    survives a reboot.
 2. **The directories** — `/home/<user>/hku-intranet` (mode 0755), the backups
@@ -109,7 +109,7 @@ It does the whole list in one go:
    `/home/<user>/.ssh/authorized_keys` (mode 0600). This is **this lab's own
    key** (`id_intranet_lab_rsa`), not the old lab's — a key that can reach one
    lab must not be able to reach the other.
-4. **The firewall** — the site's port (`8096` / `8097` / `8093`). `5432/tcp` is
+4. **The firewall** — the site's port (`8095` / `8095` / `8095`). `5432/tcp` is
    *not* opened: the database binds the loopback address only.
 5. **The site's own database credentials** — `/home/<user>/hku-intranet/db.env`,
    mode 0600, created **once** and read back on every later run. The script
@@ -135,12 +135,14 @@ It does the whole list in one go:
 The script finishes by proving the site's own role can log in with the password
 that is in the environment file — the exact login the application makes.
 
-### Python 3.9
+### The Python interpreter
 
-The inventory pins `ansible_python_interpreter=/usr/bin/python3.9`, because
-RHEL 8 ships 3.6 as `/usr/bin/python3` and ansible-core ≥ 2.15 will not use
-it. All three sites run the `python39` package and the inventory points at it
-explicitly so the controller never guesses differently on each host.
+The inventory pins `ansible_python_interpreter=/usr/bin/python3` — the system
+interpreter, whatever version the host's OS ships — so the controller never
+guesses differently on each host. Ubuntu 26.04 has NO `python3.9` package at
+all (3.14 is `/usr/bin/python3`), so a `/usr/bin/python3.9` pin fails on every
+Ubuntu host with *"the requested Python interpreter is not usable"*. On RHEL
+the same pin would need the `python39` package installed.
 
 ## Running it by hand
 
@@ -193,10 +195,10 @@ its own database and its own role.
 | | DEV | UAT | PROD |
 |---|---|---|---|
 | host | `192.168.147.110` | `192.168.147.111` | `192.168.147.112` |
-| user | `dev` | `uat` | `rhai` |
+| user | `dev` | `uat` | `prod` |
 | container | `hku-intranet-dev` | `hku-intranet-uat` | `hku-intranet` |
 | unit | `hku-intranet-dev.service` | `hku-intranet-uat.service` | `hku-intranet.service` |
-| port | 8096 | 8097 | 8093 |
+| port | 8095 | 8095 | 8095 |
 | env file | `hku-intranet-dev.env` | `hku-intranet-uat.env` | `env.list` |
 | env source | `env.list` | `env.list` | `env.list` |
 | database | `engg_intranet_dev` | `engg_intranet_uat` | `engg_intranet` |
@@ -236,13 +238,13 @@ user — nothing else changes. The database goes with it.
 ## Checking a site
 
 ```bash
-curl -s http://192.168.147.110:8096/health/ready         # DEV  -> {"status":"ok","db":"ok","database":"engg_intranet_dev"}
-curl -s http://192.168.147.111:8097/health/ready         # UAT  -> {"status":"ok","db":"ok","database":"engg_intranet_uat"}
-curl -s http://192.168.147.112:8093/health/ready         # PROD -> {"status":"ok","db":"ok","database":"engg_intranet"}
+curl -s http://192.168.147.110:8095/health/ready         # DEV  -> {"status":"ok","db":"ok","database":"engg_intranet_dev"}
+curl -s http://192.168.147.111:8095/health/ready         # UAT  -> {"status":"ok","db":"ok","database":"engg_intranet_uat"}
+curl -s http://192.168.147.112:8095/health/ready         # PROD -> {"status":"ok","db":"ok","database":"engg_intranet"}
 
 ssh dev@192.168.147.110 'systemctl --user status hku-intranet-dev.service; podman images'
 ssh uat@192.168.147.111 'systemctl --user status hku-intranet-uat.service; podman images'
-ssh rhai@192.168.147.112 'systemctl --user status hku-intranet.service; podman images'
+ssh prod@192.168.147.112 'systemctl --user status hku-intranet.service; podman images'
 ```
 
 The database name in `/health/ready` is the quickest proof that DEV, UAT and

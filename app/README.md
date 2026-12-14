@@ -29,9 +29,9 @@ can reach that lab, and nothing in that lab can reach this one.
 
 | Host | What runs there | Deploy user | Port |
 |---|---|---|---|
-| `192.168.147.110` | **DEV + CI** — Jenkins `:8081`, the image registry `:8082`, Trivy, the DEV container, and the DEV database | `dev` | 8096 |
-| `192.168.147.111` | **UAT** — the UAT container and the UAT database | `uat` | 8097 |
-| `192.168.147.112` | **PROD** — the PROD container and the PROD database | `rhai` | 8093 |
+| `192.168.147.110` | **DEV + CI** — Jenkins `:8081`, the image registry `:8082`, Trivy, the DEV container, and the DEV database | `dev` | 8095 |
+| `192.168.147.111` | **UAT** — the UAT container and the UAT database | `uat` | 8095 |
+| `192.168.147.112` | **PROD** — the PROD container and the PROD database | `prod` | 8095 |
 
 **One PostgreSQL per host**, not one server with three databases. Each site
 runs its own database container on its own host, with its own role and its own
